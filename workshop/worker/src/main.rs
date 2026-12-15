@@ -11,6 +11,10 @@ const HELLO: u8 = 0x01;
 const HELLO_OK: u8 = 0x02;
 const PING: u8 = 0x50;
 const PONG: u8 = 0x51;
+const CALL: u8 = 0x10;
+const NEED_MODULE: u8 = 0x22;
+const MODULE: u8 = 0x23;
+const RESULT: u8 = 0x30;
 
 fn protocol_error(msg: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)

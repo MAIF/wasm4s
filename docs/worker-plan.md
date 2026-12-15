@@ -103,6 +103,44 @@ Hors périmètre de la phase 1 : baux, mode 1 (valeurs brutes), `STATS`, `EVICT`
 
 **Fini quand** : les neuf sous-étapes tournent, les chiffres de 1.9 sont écrits, et les écarts constatés avec [worker-contract.md](worker-contract.md) y sont reportés. La phase 1 couvre la partie worker de l'étape 2 ; il restera à refaire la mesure contre la pile actuelle.
 
+#### Avancement (2026-12-15)
+
+Le code est dans `workshop/` : `workshop/worker` (paquet Cargo, binaire `workshop`) et `workshop/playground` (Node, sans dépendance).
+
+- **1.1 à 1.3 faits.** Trames, `HELLO`/`HELLO_OK` avec vérification de `protocol_version` des deux côtés, `PING`/`PONG`, décodeur Node, superviseur Node (lancement, attente du `HELLO_OK`, relance avec backoff exponentiel). Le worker s'arrête quand son stdin (un pipe tenu par le superviseur) se ferme, pour ne jamais rester orphelin.
+- **1.4, partie Wasmtime faite** (Wasmtime 51.0.1 dans le workshop, le plan vise la LTS 48) : `Engine` avec allocateur en pool, `InstancePre` par module, `Store` neuf par appel, ABI `ptr`/`len` de la section 6.1, nom de la fonction passé en argument. Cache de modules par sha256 en mémoire puis sur disque (`.cwasm` précompilés, dossier `0700`, écriture `.tmp` puis `rename`, hash de compatibilité de l'`Engine` dans le nom du fichier), sans recompilation d'un module déjà connu. 4 tests (`cargo test`).
+- **1.4, reste à faire : le `CALL` sur le socket.** Les constantes `CALL`, `NEED_MODULE`, `MODULE`, `RESULT` sont dans `main.rs`, et `src/body.rs` contient le squelette du lecteur de corps (pas encore déclaré avec `mod body;`).
+
+Le `CALL` du workshop, simplifié en attendant les profils (1.6) : il porte directement le sha256 du module au lieu du `profile_id`.
+
+```
+CALL          hash module_sha256, str function, bytes input
+NEED_MODULE   hash module_sha256
+MODULE        hash module_sha256, bytes wasm
+RESULT        u64 lease (0), u32 exec_us, u8 mode (0), bytes output
+```
+
+```
+premier appel                              appels suivants, ou après redémarrage
+client ── CALL ──────────► worker          client ── CALL ──────────► worker
+client ◄── NEED_MODULE ─── worker            (module en mémoire ou .cwasm sur disque)
+client ── MODULE ────────► worker          client ◄── RESULT ──────── worker
+         (vérifie le sha, compile, .cwasm)
+client ◄── RESULT ──────── worker
+```
+
+Les champs de taille variable portent leur longueur (`str` : `u16` + UTF-8, `bytes` : `u32` + octets), d'où un lecteur séquentiel qui vérifie à chaque champ qu'il reste assez d'octets. Exemple, `CALL(sha, "echo", "hi")` : `2c 00 00 00 | 10 | sha (32) | 04 00 "echo" | 02 00 00 00 "hi"`. `MODULE` répète le sha256 : le worker vérifie qu'il reçoit le module demandé, puis recalcule le sha256 des octets. Jusqu'à 1.5, une erreur (fonction absente, trap) ferme la connexion.
+
+Prochaines étapes, dans l'ordre :
+
+1. `body.rs` : `take(n)` (découpe avec vérification de taille), puis `hash()`, `str()`, `bytes()` ; `mod body;` dans `main.rs`.
+2. `main` crée l'`Engine` et le `ModuleCache` (dossier du cache en deuxième argument), et les passe à `serve`.
+3. `handle_call` : décode le `CALL`, `get_or_load`, sinon `fetch_module`, exécute, répond `RESULT` avec `exec_us`.
+4. `fetch_module` : envoie `NEED_MODULE`, attend `MODULE` sur la même connexion, vérifie le sha256, `insert`.
+5. Node : sha256 du `.wat` avec `node:crypto`, encodage du `CALL`, réponse au `NEED_MODULE`.
+
+Points ouverts notés en route : éviction des anciens modules (mémoire et `.cwasm`, avec `EVICT`), ménage du dossier de cache au démarrage, le décodeur Node recopie tout son tampon à chaque chunk (à corriger avant d'envoyer de gros modules), le superviseur doit vérifier que le corps du `HELLO_OK` fait 2 octets.
+
 ### 0. Migration de wasm4s
 
 - Scala 3, Pekko, Play 3, à partir de `main` (la branche `pr-6` contient déjà une tentative à reprendre).
@@ -201,3 +239,4 @@ Avec une nouvelle API :
 - **Shim Extism.** Le comportement exact du kernel et des 12 host functions doit être reproduit, y compris les cas d'erreur. La suite de conformité est le garde-fou.
 - **Instances durables.** Elles gardent un état entre appels (`Var` Extism), donc le même risque de fuite entre appelants qu'aujourd'hui pour les plugins existants.
 - **Un seul worker.** Un plugin qui sature la machine ralentit tous les autres. Le cgroup séparé demande le mode externe, reporté.
+- **Failles de Cranelift.** Un module malveillant compilé par une version vulnérable peut sortir du sandbox (exemples : GHSA-wpp4-fx5c-2pjv en décembre 2026, corrigée en 48.0.11 et 51.0.1 ; CVE-2026-115889 et CVE-2026-115893 en octobre 2026, dont une sur ARM64 avec la configuration par défaut, versions corrigées à vérifier). Il faut suivre les avis de sécurité de Wasmtime et pouvoir mettre à jour vite, ce qui plaide pour la LTS. Le cache `.cwasm` est invalidé à chaque mise à jour grâce au hash de compatibilité dans le nom des fichiers. (La CVE-2023-4275 parfois citée est rejetée et ne concerne pas Wasmtime.)
