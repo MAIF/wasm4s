@@ -40,7 +40,7 @@ Règles de base :
 Tous les entiers sont en little-endian.
 
 ```
-u32  length    taille de ce qui suit (type + corps)
+u32  length    taille du corps (sans le type)
 u8   type      type de message
 ...  body      selon le type
 ```
@@ -55,7 +55,7 @@ Types de champs utilisés plus bas :
 | `bytes` | `u32` longueur + octets bruts |
 | `val` | `u8` type (1 i32, 2 i64, 3 f32, 4 f64) + 8 octets |
 
-Taille maximale d'une trame : annoncée par le worker dans `HELLO_OK` (défaut proposé 256 Mio, pour laisser passer un module comme Coraza en une trame). Une trame plus grande est une erreur de protocole et ferme la connexion.
+Taille maximale du corps d'une trame : constante partagée par le worker et wasm4s (256 Mio, pour laisser passer un module comme Coraza en une trame). Une longueur plus grande est une erreur de protocole et ferme la connexion. Une longueur de 0 est valide (corps vide, par exemple `PING`).
 
 ## 3. Messages
 
@@ -87,10 +87,9 @@ Taille maximale d'une trame : annoncée par le worker dans `HELLO_OK` (défaut p
 ```
 HELLO      u16 protocol_version
 HELLO_OK   u16 protocol_version
-           u32 max_frame_size
-           str worker_version
-           str wasmtime_version
 ```
+
+Les deux côtés vérifient la version : le worker celle du `HELLO`, la JVM celle du `HELLO_OK`. C'est ce qui détecte un binaire d'une autre version (vieux binaire extrait sur le disque, mode externe). Le worker et wasm4s sortent du même repo : la taille maximale d'une trame est une constante partagée, pas un champ du protocole.
 
 Si le worker ne parle pas la version demandée, il répond `ERROR` code `protocol` et ferme. wasm4s et le worker sont publiés ensemble : une seule version du protocole est supportée à la fois.
 
@@ -364,3 +363,18 @@ Aucun de ces points n'a été vérifié par un essai.
 - Le kernel Extism lié depuis un Wasmtime nu (il utilise un global `externref`).
 - Le module Coraza actuel : la liste exacte des exports appelés par le fork (`get_stdin`, `process_transaction`, etc.) est à reprendre depuis `runtime/src/extension/sdk.rs` du fork.
 - Le coût réel d'un aller-retour sur le socket et d'une instanciation par appel : objet de l'étape 2 du plan.
+
+## 11. Observabilité (à concevoir)
+
+Le superviseur doit pouvoir dire à tout moment ce qui se passe. Comme une connexion porte un seul appel, la plupart des chiffres sont connus côté JVM sans interroger le worker :
+
+| Chiffre | Source |
+|---|---|
+| connexions ouvertes, appels en cours | pool de connexions de la JVM |
+| appels en attente d'une connexion libre | file de la JVM |
+| durée de chaque appel en cours | timer de la JVM |
+| mémoire et CPU du process worker | OS, via le pid |
+| modules en cache, instances vivantes, mémoire wasm | worker, `STATS` |
+| délais dépassés, traps, crashs de module | worker, compteurs de `STATS` |
+
+Connexion d'administration : `STATS` et `PING` passent par une connexion libre. Si toutes les connexions du pool sont bloquées, on ne peut plus interroger le worker au moment où on en a besoin. Proposition : une connexion réservée hors du pool, qui ne porte que `PING` et `STATS`. Elle sert aussi de sonde de vie : pas de `PONG` sur cette connexion veut dire worker bloqué, pas seulement occupé. Elle suppose le thread par connexion (étape 1.8 du plan).

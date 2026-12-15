@@ -90,6 +90,7 @@ Prérequis : Rust 1.95 au minimum (exigé par Wasmtime 48, la machine de dev est
 | 1.2 | lecture et écriture de trames (`u32` longueur, `u8` type), `HELLO`, `PING` | encodeur, décodeur, trace de chaque trame | `HELLO` / `HELLO_OK`, `PING` / `PONG`, et une trame invalide qui ferme la connexion |
 | 1.3 | chemin du socket en argument, arrêt propre | lancement du process, attente qu'il soit prêt, détection de sa mort, relance | on tue le worker à la main, le pilote le voit et le relance |
 | 1.4 | Wasmtime, cache de modules, `NEED_MODULE` / `MODULE`, `CALL` mode 0, `RESULT` | envoi d'un module de test en WAT, appel de `echo` | le premier appel déclenche `NEED_MODULE`, le second non |
+| 1.4b | le même `echo` en composant (WIT, `bindgen!`), à côté du module core | rien de nouveau | coût d'instanciation et d'appel, taille, core contre composant. Sert à trancher l'ABI des nouveaux plugins (étape 3) : ABI maison ou Component Model. À vérifier aussi : Javy sait-il produire un composant |
 | 1.5 | ticker d'epoch, échéance par appel, `ERROR` avec ses codes | timer côté pilote, fermeture de la connexion | une boucle infinie coupée à l'échéance, un trap, un export absent, et la connexion qui reste utilisable après |
 | 1.6 | profils, `NEED_PROFILE` / `PROFILE`, limite mémoire | calcul de l'identifiant de profil | un module qui réclame trop de mémoire reçoit `memory_limit` |
 | 1.7 | import `otoroshi.host_call`, `log` local, `HOSTCALL` / `HOSTRESULT` | réponse aux `HOSTCALL` depuis une `Map` | les trames échangées au milieu d'un appel, dans l'ordre |
